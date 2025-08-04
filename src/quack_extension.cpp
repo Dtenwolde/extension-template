@@ -9,6 +9,8 @@
 #include <duckdb/parser/parsed_data/create_scalar_function_info.hpp>
 
 // OpenSSL linked through vcpkg
+#include "duckdb/parser/parser.hpp"
+
 #include <openssl/opensslv.h>
 
 namespace duckdb {
@@ -28,6 +30,41 @@ inline void QuackOpenSSLVersionScalarFun(DataChunk &args, ExpressionState &state
 	});
 }
 
+struct DuckParseData : ParserExtensionParseData {
+	unique_ptr<SQLStatement> statement;
+
+	unique_ptr<ParserExtensionParseData> Copy() const override {
+		return make_uniq_base<ParserExtensionParseData, DuckParseData>(
+			statement->Copy());
+	}
+
+	string ToString() const override { return statement->ToString(); };
+
+	explicit DuckParseData(unique_ptr<SQLStatement> statement)
+		: statement(std::move(statement)) {}
+};
+
+ParserExtensionParseResult duck_parse(ParserExtensionInfo*, const std::string& query) {
+	// I'd like to inspect this `query` string here
+	// std::string sql_query = query_parser.ParseQuery(query);
+
+	Parser parser;
+	Printer::Print(query);
+	parser.ParseQuery(query); // For now, just testing with this static query
+	auto statements = std::move(parser.statements);
+
+	return ParserExtensionParseResult(
+		make_uniq_base<ParserExtensionParseData, DuckParseData>(std::move(statements[0]))
+	);
+}
+
+struct DuckParserExtension : ParserExtension {
+	DuckParserExtension() : ParserExtension() {
+		parse_function = duck_parse;
+	}
+};
+
+
 static void LoadInternal(DatabaseInstance &instance) {
 	// Register a scalar function
 	auto quack_scalar_function = ScalarFunction("quack", {LogicalType::VARCHAR}, LogicalType::VARCHAR, QuackScalarFun);
@@ -37,6 +74,10 @@ static void LoadInternal(DatabaseInstance &instance) {
 	auto quack_openssl_version_scalar_function = ScalarFunction("quack_openssl_version", {LogicalType::VARCHAR},
 	                                                            LogicalType::VARCHAR, QuackOpenSSLVersionScalarFun);
 	ExtensionUtil::RegisterFunction(instance, quack_openssl_version_scalar_function);
+
+	auto& config = DBConfig::GetConfig(instance);
+	DuckParserExtension duck_parser;
+	config.parser_extensions.push_back(duck_parser);
 }
 
 void QuackExtension::Load(DuckDB &db) {
